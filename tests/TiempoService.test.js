@@ -53,3 +53,9 @@ test('respuesta sin id se marca como incierta', async () => {
     const { service } = fixture({ ok: true });
     await assert.rejects(service.create(input), e => e.status === 502 && e.outcome_unknown === true);
 });
+
+test('horas con 2 decimales que en binario no son exactas (1.1, 2.2...) se aceptan', () => {
+    for (const horas of [1.1, 1.15, 2.2, 0.29, 0.07, 1.12, 4.9, 8.05, 2.03]) assert.equal(validateTiempo('1', { ...input, horas }).horas, horas);
+    for (let m = 1; m < 24 * 60; m++) { const horas = Math.round(m / 60 * 100) / 100; assert.equal(validateTiempo('1', { ...input, horas }).horas, horas, `${m} min`); }
+    assert.throws(() => validateTiempo('1', { ...input, horas: 1.125 }), /2 decimales/);
+});

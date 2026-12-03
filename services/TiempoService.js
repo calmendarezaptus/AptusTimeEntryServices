@@ -1,4 +1,5 @@
 import PrebillApiClient from '../core/PrebillApiClient.js';
+import { hasMaxDecimals } from '../core/http.js';
 
 // Tiempos en ReportesSandbox (POST/GET/PATCH/DELETE /tiempos). La API guarda el tiempo con su tarifa
 // y ella misma lo respalda en Books (crea la tarea, asigna al usuario y reintenta cada noche); borrar
@@ -31,7 +32,7 @@ export function validateTiempo(organizationId, body, { update = false } = {}) {
     payload.fecha = body.fecha;
     if (typeof body.horas !== 'number' || !Number.isFinite(body.horas) || body.horas <= 0) throw new TiempoError('horas debe ser un número mayor que 0.');
     if (body.horas > 24) throw new TiempoError('Un registro no puede pasar de 24 horas.');
-    if (Math.round(body.horas * 100) !== body.horas * 100) throw new TiempoError('horas admite como máximo 2 decimales.');
+    if (!hasMaxDecimals(body.horas)) throw new TiempoError('horas admite como máximo 2 decimales.');
     payload.horas = body.horas;
     if (body.descripcion !== undefined) {
         if (typeof body.descripcion !== 'string') throw new TiempoError('descripcion debe ser texto.');
