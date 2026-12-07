@@ -1,5 +1,5 @@
 import axios from 'axios';
-import AuthService from '../core/AuthService.js';
+import AuthService, { isRejectedToken } from '../core/AuthService.js';
 const MODULE = 'cm_plantillas_time_entry';
 const fields = ['cf_clave','cf_cliente','cf_proyecto','cf_abogado','cf_tarea','cf_registrar_como','cf_horas_facturables','cf_no_facturables','cf_reference_number'];
 export class TemplateError extends Error { constructor(message,status=400){super(message);this.status=status;} }
@@ -24,15 +24,23 @@ export function validateTemplate(body) {
 }
 export default class TemplateService {
     constructor(organizationId,{http=axios,auth=new AuthService(organizationId)}={}){this.organizationId=organizationId;this.http=http;this.auth=auth;}
-    async connection(){
+    async connection(force=false){
         if(!/^\d+$/.test(this.organizationId)) throw new TemplateError('Organización inválida.');
-        const token=await this.auth.getAccessToken();if(!token) throw new TemplateError('No se obtuvo acceso a Books.',502);
+        const token=await this.auth.getAccessToken(this.organizationId,{force});if(!token) throw new TemplateError('No se obtuvo acceso a Books.',502);
         return {url:(process.env.ZOHO_BOOKS_API_BASE_URL||'https://www.zohoapis.com/books/v3').replace(/\/$/,'')+'/'+MODULE,options:{headers:{Authorization:'Zoho-oauthtoken '+token},params:{organization_id:this.organizationId},timeout:30000}};
     }
+    // Llama a Books; si rechaza el token (401 o código 57), pide uno forzado a Donatello y repite una vez.
+    // Un fallo al obtener el token se marca beforeCall: Books no recibió nada.
+    async withBooks(call){
+        const connect=async force=>{try{return await this.connection(force)}catch(error){error.beforeCall=true;throw error}};
+        const first=await connect(false);
+        try{return await call(first)}
+        catch(error){if(!isRejectedToken(error))throw error;return call(await connect(true))}
+    }
     async list(){
-        const {url,options}=await this.connection(); const result=[];
+        const result=[];
         for(let page=1;;page++){
-            const {data}=await this.http.get(url,{...options,params:{...options.params,page,per_page:200}});
+            const {data}=await this.withBooks(({url,options})=>this.http.get(url,{...options,params:{...options.params,page,per_page:200}}));
             const rows=data.module_records??data.module_record;
             if(data.code!==0||!Array.isArray(rows))throw new TemplateError('No se pudo interpretar el catálogo de plantillas.',502);
             result.push(...rows.map(normalizeTemplate));
@@ -42,13 +50,13 @@ export default class TemplateService {
         return result;
     }
     async create(body){
-        const payload=validateTemplate(body);const {url,options}=await this.connection();
+        const payload=validateTemplate(body);
         try {
-            const {data}=await this.http.post(url,payload,options);
+            const {data}=await this.withBooks(({url,options})=>this.http.post(url,payload,options));
             const raw = data.module_record_hash || (Array.isArray(data.module_record) && data.module_record.length === 1 ? data.module_record[0] : data.module_record);
             const record = raw && !Array.isArray(raw) ? {...raw,...Object.fromEntries((raw.module_fields||[]).map(f=>[f.api_name,f.value]))} : null;
             if(data.code!==0||!record?.module_record_id)throw new Error('Respuesta no confirmada.');
             return normalizeTemplate({...payload,...record});
-        }catch(cause){const error=new TemplateError('No se pudo confirmar el guardado de la plantilla.',502);error.outcome_unknown=!cause.response;throw error;}
+        }catch(cause){if(cause.beforeCall)throw cause;const error=new TemplateError('No se pudo confirmar el guardado de la plantilla.',502);error.outcome_unknown=!cause.response;throw error;}
     }
 }

@@ -27,3 +27,17 @@ test('provider rejection remains retryable without exposing headers',async()=>{
  const service=new TemplateService('123',{auth,http:{post:async()=>{throw {response:{status:400},config:{headers:{Authorization:'secret'}}}}}});
  await assert.rejects(service.create(input),e=>e.outcome_unknown===false&&!e.message.includes('secret'));
 });
+test('Books rejects the token (401 / code 57): asks Donatello for a forced token and retries once',async()=>{
+ const forced=[];const tokenAuth={getAccessToken:async(org,{force}={})=>{forced.push(force);return force?'nuevo':'viejo'}};
+ let gets=0;const list=new TemplateService('123',{auth:tokenAuth,http:{get:async(url,opts)=>{gets++;if(opts.headers.Authorization.endsWith('viejo'))throw {response:{status:401,data:{code:57}}};return {data:{code:0,module_records:[{...input,module_record_id:'1'}]}}}}});
+ assert.equal((await list.list()).length,1);assert.equal(gets,2);assert.deepEqual(forced,[false,true]);
+ let posts=0;const create=new TemplateService('123',{auth:tokenAuth,http:{post:async(url,payload,opts)=>{posts++;if(opts.headers.Authorization.endsWith('viejo'))throw {response:{status:401,data:{code:57}}};return {data:{code:0,module_record_hash:{...payload,module_record_id:'99'}}}}}});
+ assert.equal((await create.create(input)).id,'99');assert.equal(posts,2);
+ let rejected=0;const always=new TemplateService('123',{auth:tokenAuth,http:{post:async()=>{rejected++;throw {response:{status:401,data:{code:57}}}}}});
+ await assert.rejects(always.create(input),e=>e.status===502&&e.outcome_unknown===false);assert.equal(rejected,2);
+});
+test('failing to get a token is not reported as an uncertain write',async()=>{
+ const broken={getAccessToken:async()=>{throw new Error('donatello caído')}};
+ const service=new TemplateService('123',{auth:broken,http:{post:async()=>{throw new Error('no debe llamarse')}}});
+ await assert.rejects(service.create(input),e=>e.message==='donatello caído'&&!e.outcome_unknown);
+});
