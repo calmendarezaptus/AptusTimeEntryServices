@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import TemplateService,{validateTemplate} from '../services/TemplateService.js';
+import TemplateService,{validateTemplate,SIN_MODULO} from '../services/TemplateService.js';
 const input={cf_clave:'TEST',cf_cliente:'1',cf_proyecto:'2',cf_abogado:'3',cf_tarea:'4',cf_registrar_como:'Horas',cf_horas_facturables:'5.00',cf_no_facturables:'0.00',cf_reference_number:'REF'};
 const auth={getAccessToken:async()=> 'mock'};
 test('paginates template records, retains Books IDs and clave',async()=>{
@@ -40,4 +40,14 @@ test('failing to get a token is not reported as an uncertain write',async()=>{
  const broken={getAccessToken:async()=>{throw new Error('donatello caído')}};
  const service=new TemplateService('123',{auth:broken,http:{post:async()=>{throw new Error('no debe llamarse')}}});
  await assert.rejects(service.create(input),e=>e.message==='donatello caído'&&!e.outcome_unknown);
+});
+test('org without the Books module (404): clear message, status 404, and a create is known not saved',async()=>{
+ const missing={response:{status:404,data:{code:4,message:'Invalid URL Passed'}},status:404,message:'Request failed with status code 404',config:{headers:{Authorization:'secret'}}};
+ const service=new TemplateService('123',{auth,http:{get:async()=>{throw missing},post:async()=>{throw missing}}});
+ await assert.rejects(service.list(),e=>e.status===404&&e.message===SIN_MODULO);
+ await assert.rejects(service.create(input),e=>e.status===404&&e.message===SIN_MODULO&&!e.outcome_unknown);
+});
+test('other Books failures when listing never expose the axios message',async()=>{
+ const service=new TemplateService('123',{auth,http:{get:async()=>{throw {response:{status:500},status:500,message:'Request failed with status code 500',config:{headers:{Authorization:'secret'}}}}}});
+ await assert.rejects(service.list(),e=>e.status===502&&!/Request failed|secret/.test(e.message));
 });

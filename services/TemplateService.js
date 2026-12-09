@@ -3,6 +3,9 @@ import AuthService, { isRejectedToken } from '../core/AuthService.js';
 const MODULE = 'cm_plantillas_time_entry';
 const fields = ['cf_clave','cf_cliente','cf_proyecto','cf_abogado','cf_tarea','cf_registrar_como','cf_horas_facturables','cf_no_facturables','cf_reference_number'];
 export class TemplateError extends Error { constructor(message,status=400){super(message);this.status=status;} }
+// Books responde 404 cuando la org no tiene el módulo personalizado: se dice así, no "Request failed with status code 404".
+export const SIN_MODULO = 'Este despacho no tiene el módulo de plantillas en Books (cm_plantillas_time_entry). Pide a un administrador que lo cree; mientras tanto puedes capturar sin plantilla.';
+const isMissingModule = error => error?.response?.status === 404;
 export function normalizeTemplate(record) {
     if (!record?.module_record_id || typeof record.cf_clave !== 'string') throw new TemplateError('Respuesta de plantillas inválida.',502);
     return {id:String(record.module_record_id),...Object.fromEntries(fields.map(key=>[key,record[key] == null ? '' : String(record[key])]))};
@@ -40,7 +43,14 @@ export default class TemplateService {
     async list(){
         const result=[];
         for(let page=1;;page++){
-            const {data}=await this.withBooks(({url,options})=>this.http.get(url,{...options,params:{...options.params,page,per_page:200}}));
+            let data;
+            try { ({data}=await this.withBooks(({url,options})=>this.http.get(url,{...options,params:{...options.params,page,per_page:200}}))); }
+            catch(cause){
+                if(cause instanceof TemplateError)throw cause;
+                if(isMissingModule(cause))throw new TemplateError(SIN_MODULO,404);
+                // Nunca se propaga el error de axios: su mensaje es técnico y su config trae el token.
+                throw new TemplateError('No se pudieron cargar las plantillas desde Books.',502);
+            }
             const rows=data.module_records??data.module_record;
             if(data.code!==0||!Array.isArray(rows))throw new TemplateError('No se pudo interpretar el catálogo de plantillas.',502);
             result.push(...rows.map(normalizeTemplate));
@@ -57,6 +67,6 @@ export default class TemplateService {
             const record = raw && !Array.isArray(raw) ? {...raw,...Object.fromEntries((raw.module_fields||[]).map(f=>[f.api_name,f.value]))} : null;
             if(data.code!==0||!record?.module_record_id)throw new Error('Respuesta no confirmada.');
             return normalizeTemplate({...payload,...record});
-        }catch(cause){if(cause.beforeCall)throw cause;const error=new TemplateError('No se pudo confirmar el guardado de la plantilla.',502);error.outcome_unknown=!cause.response;throw error;}
+        }catch(cause){if(cause.beforeCall)throw cause;if(isMissingModule(cause))throw new TemplateError(SIN_MODULO,404);const error=new TemplateError('No se pudo confirmar el guardado de la plantilla.',502);error.outcome_unknown=!cause.response;throw error;}
     }
 }
