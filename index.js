@@ -8,11 +8,14 @@ import TiempoService from './services/TiempoService.js';
 import TemplateService from './services/TemplateService.js';
 import { registerCatalogRoutes } from './core/catalogs.js';
 import { sendError } from './core/http.js';
+import { usarPase } from './core/pase.js';
 
 dotenv.config();
 
 const app = express();
 app.use(express.json());
+// "Entrar con Zoho": verifica el pase (X-Aptus-Pase) y expone GET /:org/auth/yo. Modo por APTUS_AUTH_MODO (observar por omisión).
+usarPase(app);
 
 const tiempos = req => new TiempoService(req.params.organizationId, { req });
 
